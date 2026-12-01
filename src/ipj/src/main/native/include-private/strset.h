@@ -6,15 +6,8 @@
 
 #include "allocator.h"
 
-struct ipj_strset_cell { uint32_t key_offset; };
-struct ipj_strset { uint32_t count; struct ipj_strset_cell cells[]; };
-
-#define IPJ_STRSET_CELL_COUNT(BUFSIZE) ( \
-	((BUFSIZE) - sizeof(struct ipj_strset)) \
-		/ sizeof(struct ipj_strset_cell))
-
-#define IPJ_STRSET_INITIAL(CELL_COUNT) ( \
-	(struct ipj_strset) { .count = (CELL_COUNT) })
+struct ipj_strset *ipj_strset_markup(void *buf, size_t bufsize);
+size_t ipj_strset_capacity(const struct ipj_strset *);
 
 // returns -1 if the object
 // with required key does not exist

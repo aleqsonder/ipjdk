@@ -16,28 +16,40 @@ static size_t djb2(const char *s);
 
 // <aux>
 
-#define NOT_FOUND (-1)
-#define INVALID_OFFSET 0
-
 static ssize_t probe(
 	const struct ipj_strset *set,
 	const struct ipj_allocator *allocator,
-	const char *key);
-
-#define offset_is_in_range(ALLOCATOR, OFFSET) \
-	(sizeof(struct ipj_allocator) <= (OFFSET) \
-		&& (OFFSET) < sizeof(struct ipj_allocator) + (ALLOCATOR)->capacity)
-
-static uint32_t get_offset(
-	const struct ipj_allocator *,
-	const void *ptr);
-
-static void *resolve_offset(
-	const struct ipj_allocator *,
-	uint32_t offset);
+	const char *key,
+	ssize_t *first_tombstone);
 
 // </aux>
 
+#define TOMBSTONE UINT32_MAX
+
+struct ipj_strset { uint32_t capacity, key_offsets[]; };
+
+struct ipj_strset *ipj_strset_markup(void *buf, size_t bufsize) {
+	assert(bufsize == 0 || buf != NULL);
+
+	if (bufsize < sizeof(struct ipj_strset))
+		return NULL;
+
+	struct ipj_strset *const set = buf;
+
+	set->capacity
+		= (bufsize - sizeof(struct ipj_strset))
+		/ sizeof(*set->key_offsets);
+
+	for (size_t i = 0; i < set->capacity; ++i)
+		set->key_offsets[i] = IPJ_OFFSET_INVALID;
+
+	return set;
+}
+
+size_t ipj_strset_capacity(const struct ipj_strset *set) {
+	assert(set);
+	return set->capacity;
+}
 
 ssize_t ipj_strset_provide(
 	struct ipj_strset *set,
@@ -48,29 +60,34 @@ ssize_t ipj_strset_provide(
 	assert(set);
 	assert(key);
 
-	const ssize_t index = probe(set, allocator, key);
-	if (index != NOT_FOUND) {
-		struct ipj_strset_cell
-			*const cell = &set->cells[index];
+	ssize_t tombstone = -1;
+	const ssize_t
+		index = probe(set, allocator, key, &tombstone),
+		found = index != -1 ? index : tombstone;
 
-		const bool is_new_local = cell->key_offset == INVALID_OFFSET;
+	if (found != -1) {
+		const bool local_is_new
+			= set->key_offsets[found] == IPJ_OFFSET_INVALID
+			|| set->key_offsets[found] == TOMBSTONE;
 
-		if (is_new_local) {
+		if (local_is_new) {
 			const size_t keysize = strlen(key) + 1;
 			char *const key_stored = ipj_alloc(allocator, keysize);
 
 			if (!key_stored)
-				return NOT_FOUND;
+				return -1;
 
 			strcpy(key_stored, key);
-			cell->key_offset = get_offset(allocator, key_stored);
+
+			set->key_offsets[found]
+				= ipj_offset_calc(allocator, key_stored);
 		}
 
 		if (is_new)
-			*is_new = is_new_local;
+			*is_new = local_is_new;
 	}
 
-	return index;
+	return found;
 }
 
 ssize_t ipj_strset_search(
@@ -81,13 +98,12 @@ ssize_t ipj_strset_search(
 	assert(set);
 	assert(key);
 
-	const ssize_t index = probe(set, allocator, key);
+	const ssize_t index = probe(set, allocator, key, NULL);
 
-	if (index == NOT_FOUND)
-		return NOT_FOUND;
+	if (index == -1)
+		return -1;
 
-	const struct ipj_strset_cell *const cell = &set->cells[index];
-	return cell->key_offset == INVALID_OFFSET ? NOT_FOUND : index;
+	return set->key_offsets[index] == IPJ_OFFSET_INVALID ? -1 : index;
 }
 
 void ipj_strset_erase(
@@ -96,75 +112,62 @@ void ipj_strset_erase(
 	ssize_t index) {
 	assert(set);
 	
-	if (index == NOT_FOUND)
+	if (index == -1)
 		return;
 
-	struct ipj_strset_cell *const cell = &set->cells[index];
-	char *const key_stored = resolve_offset(allocator, cell->key_offset);
+	char *const key_stored
+		= ipj_offset_resolve(allocator, set->key_offsets[index]);
+
 	ipj_free(allocator, key_stored);
 
-	cell->key_offset = INVALID_OFFSET;
+	set->key_offsets[index] = TOMBSTONE;
 }
 
 
 // <aux-impl>
 
-uint32_t get_offset(
-	const struct ipj_allocator *allocator,
-	const void *ptr
-) {
-	assert(allocator);
-
-	const void *const base = allocator;
-
-	if (!ptr || ptr <= base)
-		return INVALID_OFFSET;
-
-	const ptrdiff_t offset = (uint8_t *)ptr - (uint8_t *)base;
-	return offset_is_in_range(allocator, offset) ? offset : INVALID_OFFSET;
-}
-
-void *resolve_offset(
-	const struct ipj_allocator *allocator,
-	uint32_t offset
-) {
-	assert(allocator);
-
-	return offset != INVALID_OFFSET && offset_is_in_range(allocator, offset)
-		? (uint8_t *)allocator + offset
-		: INVALID_OFFSET;
-}
-
 ssize_t probe(
 	const struct ipj_strset *set,
 	const struct ipj_allocator *allocator,
-	const char *key
+	const char *key,
+	ssize_t *first_tombstone
 ) {
 	assert(set);
 	assert(key);
 
+	ssize_t found = -1, local_first_tombstone = -1;
+
 	const size_t
-		cell_count = set->count,
+		cell_count = set->capacity,
 		h = djb2(key);
 
-	for (size_t i = 0; i < cell_count; ++i) {
+	for (size_t i = 0; i < cell_count && found == -1; ++i) {
 		const size_t index = (h + i) % cell_count;
 
-		const struct ipj_strset_cell
-			*const cell = &set->cells[index];
+		switch (set->key_offsets[index]) {
+		case IPJ_OFFSET_INVALID:
+			found = index;
+			break;
+		case TOMBSTONE:
+			if (local_first_tombstone == -1)
+				local_first_tombstone = index;
+			break;
+		default:
+			{
+				const char *const key_stored = ipj_offset_resolve(
+					allocator, set->key_offsets[index]);
+				assert(key_stored);
 
-		if (cell->key_offset == INVALID_OFFSET)
-			return index;
-
-		const char *const key_stored = resolve_offset(
-			allocator, cell->key_offset);
-		assert(key_stored);
-
-		if (strcmp(key, key_stored) == 0)
-			return index;
+				if (strcmp(key, key_stored) == 0)
+					found = index;
+			}
+		}
 	}
 
-	return NOT_FOUND;
+	if (first_tombstone)
+		*first_tombstone = local_first_tombstone;
+
+	return found;
 }
 
 // </aux-impl>

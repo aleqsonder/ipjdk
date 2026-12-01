@@ -185,7 +185,7 @@ struct shunit *resolve_offset(ptrdiff_t offset) {
 }
 
 ssize_t encode_handle_unnamed(size_t index) {
-	return index + layout.names->count;
+	return index + ipj_strset_capacity(layout.names);
 }
 
 ssize_t encode_handle_named(size_t index) {
@@ -197,9 +197,9 @@ enum handle_type decode_handle(ssize_t handle, size_t *index) {
 		return HANDLE_INVALID;
 
 	if (index)
-		*index = handle % layout.names->count;
+		*index = handle % ipj_strset_capacity(layout.names);
 
-	return handle < layout.names->count
+	return handle < ipj_strset_capacity(layout.names)
 		? HANDLE_NAMED
 		: HANDLE_UNNAMED;
 }
