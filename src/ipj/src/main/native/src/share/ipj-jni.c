@@ -2,17 +2,28 @@
 #include <stdint.h>
 #include <jni.h>
 
-#include "shmem.h"
+#include "shared-allocator.h"
+
+#define SHARED_ALLOCATOR_DEFAULT_NAME "ipj-default"
+#define SHARED_ALLOCATOR_DEFAULT_NAMED_UNIT_COUNT 1024
+#define SHARED_ALLOCATOR_DEFAULT_ARENA_SIZE_BYTES (4 * 1024 * 1024) // 1 MiB
 
 
 // <jni_management>
 
+struct ipj_shared_allocator shalloc;
+
 jint JNI_OnLoad(JavaVM *vm, void *reserved) {
-	return ipj_shm_init() ? JNI_ERR : JNI_VERSION_1_1;
+	return ipj_shared_allocator_open(
+		&shalloc,
+		SHARED_ALLOCATOR_DEFAULT_NAME,
+		SHARED_ALLOCATOR_DEFAULT_NAMED_UNIT_COUNT,
+		SHARED_ALLOCATOR_DEFAULT_ARENA_SIZE_BYTES
+	) ? JNI_ERR : JNI_VERSION_1_1;
 }
 
 void JNI_OnUnload(JavaVM *vm, void *reserved) {
-	ipj_shm_cleanup();
+	ipj_shared_allocator_close(&shalloc);
 }
 
 // </jni_management>
@@ -26,27 +37,31 @@ JNIEXPORT jlong JNICALL Java_ipj_memory_SharedPointer_provide(
 	assert(jenv);
 	assert(id);
 
-	size_t size_shuttle = size;
-
-	bool isNew = false;
-
 	const char *const id_utf = (*jenv)->GetStringUTFChars(jenv, id, NULL);
-	const ssize_t handle = ipj_shm_provide(id_utf, &size_shuttle, &isNew);
+
+	size_t local_size = size;
+	bool isNew = false;
+	void *const ptr = ipj_shared_provide(&shalloc, id_utf, &local_size, &isNew);
+
 	(*jenv)->ReleaseStringUTFChars(jenv, id, id_utf);
 
-	if (handle == -1)
+	if (ptr == NULL)
 		return 0;
 
-	return isNew ? -handle : handle;
+	return isNew ? -(jlong)ptr : (jlong)ptr;
 }
 
 JNIEXPORT jlong JNICALL Java_ipj_memory_SharedPointer_alloc(
 	JNIEnv *jenv, jclass jcls, jlong size
-) { return ipj_shm_alloc(size); }
+) { return (jlong)ipj_shared_alloc(&shalloc, size); }
+
+JNIEXPORT void JNICALL Java_ipj_memory_SharedPointer_addref(
+	JNIEnv *jenv, jclass jcls, jlong handle
+) { ipj_shared_addref(&shalloc, (void *)handle); }
 
 JNIEXPORT void JNICALL Java_ipj_memory_SharedPointer_release(
 	JNIEnv *jenv, jclass jcls, jlong handle
-) { ipj_shm_release(handle); }
+) { ipj_shared_release(&shalloc, (void *)handle); }
 
 
 #define DEF_MEMORY_BLOCK_SET(BIT_COUNT, JTYPE) \
@@ -54,9 +69,8 @@ JNIEXPORT void JNICALL Java_ipj_memory_SharedPointer_release(
 		JNIEnv *jenv, jclass jcls, \
 		jlong handle, jlong offsetBytes, JTYPE value \
 	) { \
-		void *const ptr = ipj_shm_handle_resolve(handle); \
-		if (ptr != NULL) /* FIXME: Throw an exception on NULL */ \
-			*(JTYPE *)((intptr_t)ptr + offsetBytes) = value; \
+		if (handle != 0) /* FIXME: Throw an exception on NULL */ \
+			*(JTYPE *)(handle + offsetBytes) = value; \
 	}
 
 DEF_MEMORY_BLOCK_SET(8, jbyte)
@@ -72,9 +86,8 @@ DEF_MEMORY_BLOCK_SET(64, jlong)
 		JNIEnv *jenv, jclass jcls, \
 		jlong handle, jlong offsetBytes \
 	) { \
-		void *const ptr = ipj_shm_handle_resolve(handle); \
-		if (ptr != NULL) /* FIXME: Throw an exception on NULL */ \
-			return *(JTYPE *)((intptr_t)ptr + offsetBytes); \
+		if (handle != 0) /* FIXME: Throw an exception on NULL */ \
+			return *(JTYPE *)(handle + offsetBytes); \
 		return 0; \
 	}
 

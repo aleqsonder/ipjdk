@@ -15,16 +15,16 @@ else
 	PLATFORM:=posix
 endif
 
-JNI_CFLAGS:=-D_REENTRANT -I"$(JAVA_HOME)"/include \
-	-I"$(JAVA_HOME)"/include/$(PLATFORM)
+JNI_CFLAGS:=-D_REENTRANT -I"$(JAVA_HOME)"/include -I"$(JAVA_HOME)"/include/$(PLATFORM)
 
 clean:
 	$(FIND) . \( -name "*.o" -or -name "*.exe" \) -delete
 
-$(LIB): CFLAGS+=$(JNI_CFLAGS)
 $(LIB): $(patsubst %.c,%.o,$(wildcard src/share/*.c)) src/$(PLATFORM)/shmmap.o
 $(LIB):
 	$(CC) $(CFLAGS) -shared -o $@ $(LDLIBS) $^
+
+src/share/ipj-jni.o: CFLAGS+=$(JNI_CFLAGS)
 
 test/%: CFLAGS+=-g $(shell pkg-config --cflags check)
 test/%: LDLIBS+=$(shell pkg-config --libs check)

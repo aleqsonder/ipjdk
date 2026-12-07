@@ -142,7 +142,7 @@ void *ipj_shared_provide(
 		}
 
 		*unit = (struct unit) {
-			.refcount = 1,
+			.refcount = 0,
 			.index = index,
 			.size = *size };
 
@@ -154,8 +154,25 @@ void *ipj_shared_provide(
 		shallocator->allocator,
 		shallocator->named_unit_offsets[index]);
 
+	unit->refcount++;
 	*size = unit->size;
 	return unit->payload;
+}
+
+void ipj_shared_addref(
+	struct ipj_shared_allocator *shallocator,
+	void *mem
+) {
+	assert(shallocator);
+
+	if (!mem)
+		return;
+
+	struct unit *const unit = (struct unit *)
+		((uint8_t *)mem - offsetof(struct unit, payload));
+
+	assert(unit->refcount > 0);
+	++unit->refcount;
 }
 
 void ipj_shared_release(
@@ -172,17 +189,20 @@ void ipj_shared_release(
 
 	assert(unit->refcount > 0);
 
-	const size_t index = unit->index;
-
-	if (--unit->refcount == 0)
+	if (--unit->refcount == 0) {
+		const size_t index = unit->index;
 		ipj_free(shallocator->allocator, unit);
 
-	if (index != ANON_INDEX) {
-		assert(index < shallocator->nameset->capacity);
-		assert(shallocator->named_unit_offsets[index]
-			== offset_calc(shallocator->allocator, unit));
+		if (index != ANON_INDEX) {
+			assert(index < shallocator->nameset->capacity);
+			assert(shallocator->named_unit_offsets[index]
+				== offset_calc(shallocator->allocator, unit));
 
-		ipj_strset_erase(shallocator->nameset, shallocator->allocator, index);
+			ipj_strset_erase(
+				shallocator->nameset,
+				shallocator->allocator,
+				index);
+		}
 	}
 }
 

@@ -41,6 +41,7 @@ public final class SharedPointer implements Pointer, AutoCloseable {
 	}
 
 	private SharedPointer(long handle, long offset) {
+		addref(handle);
 		this.handle = handle;
 		this.offsetBytes = offset;
 		this.isNew = false;
@@ -144,6 +145,8 @@ public final class SharedPointer implements Pointer, AutoCloseable {
 	private static native long provide(String id, long size);
 
 	private static native long alloc(long size);
+
+	private static native void addref(long handle);
 	private static native void release(long handle);
 
 	private static native byte get8(long handle, long offset);

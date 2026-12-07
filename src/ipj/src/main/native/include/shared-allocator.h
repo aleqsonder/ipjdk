@@ -31,6 +31,7 @@ void *ipj_shared_provide(
 	size_t *size, // [inout]
 	bool *is_new); // [out, nullable]
 
+void ipj_shared_addref(struct ipj_shared_allocator *, void *mem);
 void ipj_shared_release(struct ipj_shared_allocator *, void *mem);
 
 #endif

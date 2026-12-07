@@ -199,6 +199,61 @@ START_TEST(provide_named_table_full_returns_null) {
 	ck_assert_ptr_null(overflow);
 } END_TEST
 
+START_TEST(addref_null_is_noop) {
+	ipj_shared_addref(&sa, NULL);
+} END_TEST
+
+START_TEST(addref_anonymous_balanced_release) {
+	void *const mem = ipj_shared_alloc(&sa, 32);
+	ck_assert_ptr_nonnull(mem);
+
+	ipj_shared_addref(&sa, mem);
+	ipj_shared_release(&sa, mem);
+	ipj_shared_release(&sa, mem);
+} END_TEST
+
+START_TEST(addref_named_keeps_name_until_last_release) {
+	bool is_new = false;
+	size_t size = 8;
+	void *const first = ipj_shared_provide(&sa, "ref", &size, &is_new);
+	ck_assert_ptr_nonnull(first);
+	ck_assert(is_new);
+
+	ipj_shared_addref(&sa, first);
+	ipj_shared_release(&sa, first);
+
+	/* one reference is still held, so the name must still resolve */
+	is_new = true;
+	size = 8;
+	void *const second = ipj_shared_provide(&sa, "ref", &size, &is_new);
+	ck_assert_ptr_nonnull(second);
+	ck_assert(!is_new);
+	ck_assert_ptr_eq(first, second);
+
+	ipj_shared_release(&sa, second);
+	ipj_shared_release(&sa, first);
+} END_TEST
+
+START_TEST(addref_named_freed_after_matching_releases) {
+	bool is_new = false;
+	size_t size = 8;
+	void *const mem = ipj_shared_provide(&sa, "ref2", &size, &is_new);
+	ck_assert_ptr_nonnull(mem);
+	ck_assert(is_new);
+
+	ipj_shared_addref(&sa, mem);
+	ipj_shared_release(&sa, mem);
+	ipj_shared_release(&sa, mem);
+
+	is_new = false;
+	size = 8;
+	void *const again = ipj_shared_provide(&sa, "ref2", &size, &is_new);
+	ck_assert_ptr_nonnull(again);
+	ck_assert(is_new);
+
+	ipj_shared_release(&sa, again);
+} END_TEST
+
 int main(void) {
 	TCase *const tc = tcase_create("main");
 	tcase_add_checked_fixture(tc, setup, teardown);
@@ -219,6 +274,10 @@ int main(void) {
 	tcase_add_test(tc, provide_released_name_is_new_again);
 	tcase_add_test(tc, provide_rolls_back_name_on_oom);
 	tcase_add_test(tc, provide_named_table_full_returns_null);
+	tcase_add_test(tc, addref_null_is_noop);
+	tcase_add_test(tc, addref_anonymous_balanced_release);
+	tcase_add_test(tc, addref_named_keeps_name_until_last_release);
+	tcase_add_test(tc, addref_named_freed_after_matching_releases);
 
 	Suite *const s = suite_create("shared-allocator");
 	suite_add_tcase(s, tc);
