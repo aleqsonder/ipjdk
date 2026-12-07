@@ -5,12 +5,12 @@
 
 struct ipj_shm { HANDLE file_mapping; void *data; };
 
-ipj_shm_t *ipj_shm_open(const char *name, size_t size, bool *is_new) {
+struct ipj_shm *ipj_shm_open(const char *name, size_t size, bool *is_new) {
 	const DWORD
 		size_hi = (uint64_t)size >> (8 * sizeof(DWORD)),
 		size_lo = (uint64_t)size & 0xffffffff;
 
-	ipj_shm_t *shm = NULL;
+	struct ipj_shm *shm = NULL;
 
 	const HANDLE fmap = CreateFileMapping(
 		INVALID_HANDLE_VALUE,
@@ -37,7 +37,7 @@ ipj_shm_t *ipj_shm_open(const char *name, size_t size, bool *is_new) {
 	if (shm == NULL)
 		goto view_cleanup;
 
-	*shm = (ipj_shm_t) { .file_mapping = fmap, .data = view };
+	*shm = (struct ipj_shm) { .file_mapping = fmap, .data = view };
 
 	goto final;
 
@@ -51,7 +51,7 @@ final:
 	return shm;
 }
 
-void ipj_shm_close(ipj_shm_t *shm) {
+void ipj_shm_close(struct ipj_shm *shm) {
 	if (shm) {
 		UnmapViewOfFile(shm->data);
 		CloseHandle(shm->file_mapping);
@@ -59,6 +59,6 @@ void ipj_shm_close(ipj_shm_t *shm) {
 	}
 }
 
-void *ipj_shm_data(const ipj_shm_t *shm) {
+void *ipj_shm_data(const struct ipj_shm *shm) {
 	return shm ? shm->data : NULL;
 }

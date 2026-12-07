@@ -6,8 +6,14 @@
 
 #include "allocator.h"
 
-struct ipj_strset *ipj_strset_markup(void *buf, size_t bufsize);
-size_t ipj_strset_capacity(const struct ipj_strset *);
+struct ipj_strset_cell { uint32_t key_offset; };
+
+struct ipj_strset {
+	uint32_t capacity;
+	struct ipj_strset_cell cells[];
+};
+
+void ipj_strset_init(struct ipj_strset *, size_t capacity);
 
 // returns -1 if the object
 // with required key does not exist
@@ -30,6 +36,6 @@ ssize_t ipj_strset_search(
 void ipj_strset_erase(
 	struct ipj_strset *,
 	struct ipj_allocator *,
-	ssize_t index);
+	size_t index);
 
 #endif

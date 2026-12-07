@@ -1,8 +1,8 @@
 # executables
 allocator
-shmem
+shared-allocator
 strset
-hotel
+shmmap
 
 # cache
 *.dSYM

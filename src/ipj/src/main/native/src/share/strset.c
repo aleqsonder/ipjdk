@@ -16,39 +16,33 @@ static size_t djb2(const char *s);
 
 // <aux>
 
+#define TOMBSTONE UINT32_MAX
+#define OFFSET_INVALID (UINT32_MAX-1)
+
 static ssize_t probe(
 	const struct ipj_strset *set,
 	const struct ipj_allocator *allocator,
 	const char *key,
 	ssize_t *first_tombstone);
 
+static uint32_t offset_calc(
+	const struct ipj_allocator *,
+	const void *mem);
+
+static void *offset_resolve(
+	const struct ipj_allocator *,
+	uint32_t offset);
+
 // </aux>
 
-#define TOMBSTONE UINT32_MAX
 
-struct ipj_strset { uint32_t capacity, key_offsets[]; };
-
-struct ipj_strset *ipj_strset_markup(void *buf, size_t bufsize) {
-	assert(bufsize == 0 || buf != NULL);
-
-	if (bufsize < sizeof(struct ipj_strset))
-		return NULL;
-
-	struct ipj_strset *const set = buf;
-
-	set->capacity
-		= (bufsize - sizeof(struct ipj_strset))
-		/ sizeof(*set->key_offsets);
-
-	for (size_t i = 0; i < set->capacity; ++i)
-		set->key_offsets[i] = IPJ_OFFSET_INVALID;
-
-	return set;
-}
-
-size_t ipj_strset_capacity(const struct ipj_strset *set) {
+void ipj_strset_init(struct ipj_strset *set, size_t capacity) {
 	assert(set);
-	return set->capacity;
+
+	*set = (struct ipj_strset) { .capacity = capacity };
+
+	for (size_t i = 0; i < capacity; ++i)
+		set->cells[i].key_offset = OFFSET_INVALID;
 }
 
 ssize_t ipj_strset_provide(
@@ -66,9 +60,11 @@ ssize_t ipj_strset_provide(
 		found = index != -1 ? index : tombstone;
 
 	if (found != -1) {
+		struct ipj_strset_cell *const cell = &set->cells[found];
+
 		const bool local_is_new
-			= set->key_offsets[found] == IPJ_OFFSET_INVALID
-			|| set->key_offsets[found] == TOMBSTONE;
+			= cell->key_offset == OFFSET_INVALID
+			|| cell->key_offset == TOMBSTONE;
 
 		if (local_is_new) {
 			const size_t keysize = strlen(key) + 1;
@@ -79,8 +75,7 @@ ssize_t ipj_strset_provide(
 
 			strcpy(key_stored, key);
 
-			set->key_offsets[found]
-				= ipj_offset_calc(allocator, key_stored);
+			cell->key_offset = offset_calc(allocator, key_stored);
 		}
 
 		if (is_new)
@@ -103,24 +98,28 @@ ssize_t ipj_strset_search(
 	if (index == -1)
 		return -1;
 
-	return set->key_offsets[index] == IPJ_OFFSET_INVALID ? -1 : index;
+	return set->cells[index].key_offset == OFFSET_INVALID ? -1 : index;
 }
 
 void ipj_strset_erase(
 	struct ipj_strset *set,
 	struct ipj_allocator *allocator,
-	ssize_t index) {
+	size_t index
+) {
 	assert(set);
+	assert(index < set->capacity);
 	
-	if (index == -1)
-		return;
+	struct ipj_strset_cell *const cell = &set->cells[index];
 
-	char *const key_stored
-		= ipj_offset_resolve(allocator, set->key_offsets[index]);
+	if (cell->key_offset != OFFSET_INVALID
+		&& cell->key_offset != TOMBSTONE
+	) {
+		char *const key_stored
+			= offset_resolve(allocator, cell->key_offset);
 
-	ipj_free(allocator, key_stored);
-
-	set->key_offsets[index] = TOMBSTONE;
+		ipj_free(allocator, key_stored);
+		cell->key_offset = TOMBSTONE;
+	}
 }
 
 
@@ -143,9 +142,10 @@ ssize_t probe(
 
 	for (size_t i = 0; i < cell_count && found == -1; ++i) {
 		const size_t index = (h + i) % cell_count;
+		const struct ipj_strset_cell *const cell = &set->cells[index];
 
-		switch (set->key_offsets[index]) {
-		case IPJ_OFFSET_INVALID:
+		switch (cell->key_offset) {
+		case OFFSET_INVALID:
 			found = index;
 			break;
 		case TOMBSTONE:
@@ -154,8 +154,8 @@ ssize_t probe(
 			break;
 		default:
 			{
-				const char *const key_stored = ipj_offset_resolve(
-					allocator, set->key_offsets[index]);
+				const char *const key_stored = offset_resolve(
+					allocator, cell->key_offset);
 				assert(key_stored);
 
 				if (strcmp(key, key_stored) == 0)
@@ -168,6 +168,34 @@ ssize_t probe(
 		*first_tombstone = local_first_tombstone;
 
 	return found;
+}
+
+uint32_t offset_calc(
+	const struct ipj_allocator *allocator,
+	const void *mem
+) {
+	assert(allocator);
+	assert(mem);
+
+	if ((uint8_t *)mem < allocator->arena
+		|| allocator->arena + allocator->capacity <= (uint8_t *)mem
+	) return OFFSET_INVALID;
+
+	return (uint32_t)((uint8_t *)mem - allocator->arena);
+}
+
+void *offset_resolve(
+	const struct ipj_allocator *allocator,
+	uint32_t offset
+) {
+	assert(allocator);
+
+	if (offset == OFFSET_INVALID
+		|| offset == TOMBSTONE
+		|| allocator->capacity <= offset
+	) return NULL;
+
+	return (void *)(allocator->arena + offset);
 }
 
 // </aux-impl>

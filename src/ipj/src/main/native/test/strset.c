@@ -6,26 +6,21 @@
 
 static uint8_t allocator_buffer[1024], strset_buffer[256];
 
-static struct ipj_allocator *allocator = NULL;
-static struct ipj_strset *set = NULL;
+static struct ipj_allocator *const allocator
+	= (struct ipj_allocator *)allocator_buffer;
+
+static struct ipj_strset *const set
+	= (struct ipj_strset *)strset_buffer;
 
 static const char *const KEYS[] = { "hello", "foo", "fizz", "key", };
 static const size_t KEY_COUNT = sizeof(KEYS) / sizeof(*KEYS);
 
-static size_t value_count = 0;
-static int *values = NULL;
+#define VALUE_COUNT ((sizeof(strset_buffer) - sizeof(*set)) / sizeof(*set->cells))
+static int values[VALUE_COUNT];
 
 static void strset_setup_empty(void) {
-	set = ipj_strset_markup(
-		strset_buffer,
-		sizeof(strset_buffer));
-
-	value_count = ipj_strset_capacity(set);
-	values = malloc(value_count * sizeof(*values));
-
-	allocator = ipj_allocator_markup(
-		allocator_buffer,
-		sizeof(allocator_buffer));
+	ipj_strset_init(set, VALUE_COUNT);
+	ipj_allocator_init(allocator, sizeof(allocator_buffer) - sizeof (*allocator));
 }
 
 static void strset_setup_half(void) {
@@ -42,7 +37,7 @@ static void strset_setup_half(void) {
 static void strset_setup_full(void) {
 	strset_setup_empty();
 
-	for (size_t i = 0; i < value_count; ++i) {
+	for (size_t i = 0; i < VALUE_COUNT; ++i) {
 		char key[32];
 		snprintf(key, sizeof(key), "#%zx", i);
 
@@ -56,7 +51,7 @@ static void strset_setup_full(void) {
 static void strset_setup_decimated(void) {
 	strset_setup_full();
 
-	for (size_t i = 0; i < value_count; i += 2) {
+	for (size_t i = 0; i < VALUE_COUNT; i += 2) {
 		char key[32];
 		sprintf(key, "#%zx", i);
 
@@ -103,18 +98,8 @@ START_TEST(erase) {
 	ck_assert_int_eq(idx2, -1);
 } END_TEST
 
-START_TEST(erase_non_existing) {
-	ipj_strset_erase(set, allocator, -1);
-
-	for (size_t i = 0; i < KEY_COUNT; ++i) {
-		const ssize_t idx = ipj_strset_search(set, allocator, KEYS[i]);
-		ck_assert_int_ne(idx, -1);
-		ck_assert_int_eq(values[idx], i);
-	}
-} END_TEST
-
 START_TEST(search_in_decimated) {
-	for (size_t i = 1; i < value_count; i += 2) {
+	for (size_t i = 1; i < VALUE_COUNT; i += 2) {
 		char key[32];
 		sprintf(key, "#%zx", i);
 
@@ -149,7 +134,6 @@ int main(void) {
 	tcase_add_test(tc_half, search_existing);
 	tcase_add_test(tc_half, search_non_existing);
 	tcase_add_test(tc_half, erase);
-	tcase_add_test(tc_half, erase_non_existing);
 
 	TCase *const tc_decimated = tcase_create("decimated");
 	tcase_add_checked_fixture(tc_decimated, strset_setup_decimated, NULL);

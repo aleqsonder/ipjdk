@@ -22,41 +22,30 @@ static bool try_extend(
 	struct mem_block *,
 	size_t new_size);
 
-static bool ipj_allocator_owns(
-	const struct ipj_allocator *,
-	const void *mem);
-
 // </aux>
 
-struct ipj_allocator { uint32_t capacity, bump; uint8_t arena[]; };
 
-struct ipj_allocator *ipj_allocator_markup(void *buf, size_t bufsize) {
-	assert(bufsize == 0 || buf != NULL);
-
-	if (bufsize < sizeof(struct ipj_allocator))
-		return NULL;
-
-	struct ipj_allocator *const allocator = buf;
-	*allocator = (struct ipj_allocator) {
-		.capacity = bufsize - sizeof(struct ipj_allocator),
-		.bump = 0 };
-
-	return allocator;
+void ipj_allocator_init(
+	struct ipj_allocator *allocator,
+	size_t capacity_bytes
+) {
+	assert(allocator);
+	*allocator = (struct ipj_allocator) { .capacity = capacity_bytes };
 }
 
 void *ipj_alloc(struct ipj_allocator *allocator, size_t size) {
 	assert(allocator);
 
 	if (size == 0
-		|| allocator->bump >= allocator->capacity
-		|| allocator->bump + size >= allocator->capacity
+		|| allocator->_bump >= allocator->capacity
+		|| allocator->_bump + size >= allocator->capacity
 	) return NULL;
 
 	struct mem_block *const
-		block = (void *)(allocator->arena + allocator->bump);
+		block = (void *)(allocator->arena + allocator->_bump);
 	block->size = size;
 
-	allocator->bump += sizeof(*block) + size;
+	allocator->_bump += sizeof(*block) + size;
 
 	return block->data;
 }
@@ -97,34 +86,6 @@ void ipj_free(struct ipj_allocator *allocator, void *mem) {
 }
 
 
-ptrdiff_t ipj_offset_calc(
-	const struct ipj_allocator *allocator,
-	const void *mem
-) {
-	assert(allocator);
-	return ipj_allocator_owns(allocator, mem)
-		? (intptr_t)mem - (intptr_t)allocator->arena + 1
-		: IPJ_OFFSET_INVALID;
-}
-
-void *ipj_offset_resolve(
-	const struct ipj_allocator *allocator,
-	ptrdiff_t offset
-) {
-	assert(allocator);
-
-	if (offset == IPJ_OFFSET_INVALID)
-		return NULL;
-
-	// The allocator state is semantically constant
-	// while the memory one is not
-	void *const mem = (void *)(allocator->arena + (offset - 1));
-	return ipj_allocator_owns(allocator, mem)
-		? mem
-		: IPJ_OFFSET_INVALID;
-}
-
-
 // <aux-impl>
 
 bool try_extend(
@@ -137,37 +98,21 @@ bool try_extend(
 
 	const ptrdiff_t
 		block_offset = (uint8_t *)block - allocator->arena,
-		supposed_bump = block_offset + sizeof(*block) + block->size;
+		supposed__bump = block_offset + sizeof(*block) + block->size;
 
-	const bool success = supposed_bump == allocator->bump;
+	const bool success = supposed__bump == allocator->_bump;
 	if (success) {
 		const ptrdiff_t
-			newbump = allocator->bump + new_size - block->size;
+			new_bump = allocator->_bump + new_size - block->size;
 
-		if (newbump >= allocator->capacity)
+		if (new_bump >= allocator->capacity)
 			return false;
 
-		allocator->bump = newbump;
+		allocator->_bump = new_bump;
 		block->size = new_size;
 	}
 
 	return success;
-}
-
-bool ipj_allocator_owns(
-	const struct ipj_allocator *allocator,
-	const void *mem
-) {
-	assert(allocator);
-
-	if (mem == NULL)
-		return false;
-	
-	const intptr_t
-		lo = (intptr_t)allocator->arena,
-		hi = (intptr_t)allocator->arena + allocator->capacity; 
-	
-	return lo <= (intptr_t)mem && (intptr_t)mem < hi;
 }
 
 // </aux-impl>

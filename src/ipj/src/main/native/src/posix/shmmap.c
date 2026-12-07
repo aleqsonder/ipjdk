@@ -13,10 +13,10 @@
 
 struct ipj_shm { size_t size; char *name; void *data; };
 
-ipj_shm_t *ipj_shm_open(const char *name, size_t size, bool *is_new) {
+struct ipj_shm *ipj_shm_open(const char *name, size_t size, bool *is_new) {
 	assert(name);
 	
-	ipj_shm_t *shm = NULL;
+	struct ipj_shm *shm = NULL;
 
 	int fd = shm_open(name, O_RDWR|O_CREAT|O_EXCL, 0666);
 	const bool local_is_new = (fd != -1);
@@ -42,13 +42,13 @@ ipj_shm_t *ipj_shm_open(const char *name, size_t size, bool *is_new) {
 
 	fputs("strdup", stderr);
 
-	shm = malloc(sizeof(ipj_shm_t));
+	shm = malloc(sizeof(struct ipj_shm));
 	if (!shm)
 		goto name_cleanup;
 
 	fputs("malloc", stderr);
 
-	*shm = (ipj_shm_t) {
+	*shm = (struct ipj_shm) {
 		.size = size,
 		.name = name_copy,
 		.data = data };
@@ -71,7 +71,7 @@ finish:
 	return shm;
 }
 
-void ipj_shm_close(ipj_shm_t *shm) {
+void ipj_shm_close(struct ipj_shm *shm) {
 	if (shm) {
 		munmap(shm->data, shm->size);
 		shm_unlink(shm->name);
@@ -80,6 +80,6 @@ void ipj_shm_close(ipj_shm_t *shm) {
 	}
 }
 
-void *ipj_shm_data(const ipj_shm_t *shm) {
+void *ipj_shm_data(const struct ipj_shm *shm) {
 	return shm->data;
 }
