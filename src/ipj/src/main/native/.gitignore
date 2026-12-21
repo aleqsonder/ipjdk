@@ -1,0 +1,16 @@
+# executables
+*.exe
+hello
+
+# binaries
+*.o
+*.dll
+*.so
+*.dylib
+
+# cache
+.cache
+compile_commands.json
+
+# env preferences
+.vscode

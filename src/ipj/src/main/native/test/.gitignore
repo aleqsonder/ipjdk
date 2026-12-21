@@ -1,0 +1,8 @@
+# executables
+allocator
+shared-allocator
+strset
+shmmap
+
+# cache
+*.dSYM
