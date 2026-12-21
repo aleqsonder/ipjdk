@@ -7,15 +7,22 @@ OS?=$(shell uname -s)
 ifeq ($(OS),Windows_NT)
 	LIB:=$(LIBNAME).dll
 	PLATFORM:=win32
+	JNI_PLATFORM:=win32
 else ifeq ($(OS),Darwin)
 	LIB:=lib$(LIBNAME).dylib
 	PLATFORM:=darwin
+	JNI_PLATFORM:=darwin
 else
 	LIB:=lib$(LIBNAME).so
 	PLATFORM:=posix
+	JNI_PLATFORM:=linux
 endif
 
-JNI_CFLAGS:=-D_REENTRANT -I"$(JAVA_HOME)"/include -I"$(JAVA_HOME)"/include/$(PLATFORM)
+ifneq ($(OS),Windows_NT)
+	CFLAGS+=-fPIC
+endif
+
+JNI_CFLAGS:=-D_REENTRANT -I"$(JAVA_HOME)"/include -I"$(JAVA_HOME)"/include/$(JNI_PLATFORM)
 
 clean:
 	$(FIND) . \( -name "*.o" -or -name "*.exe" \) -delete

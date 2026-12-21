@@ -1,4 +1,5 @@
 #include <assert.h>
+#include "align.h"
 #include "shared-allocator.h"
 
 // <aux>
@@ -8,7 +9,7 @@ struct layout_info {
 };
 
 #define ANON_INDEX UINT32_MAX
-struct unit { uint32_t refcount, index, size; uint8_t payload[]; };
+struct unit { uint32_t refcount, index, size, reserved; uint8_t payload[]; };
 
 static ptrdiff_t offset_calc(
 	struct ipj_allocator *,
@@ -30,13 +31,18 @@ int ipj_shared_allocator_open(
 	assert(shallocator);
 
 	const size_t
-		nameset_size = sizeof(struct ipj_strset)
-			+ named_unit_count * sizeof(*shallocator->nameset->cells),
-		named_units_size = named_unit_count
-			* sizeof(*shallocator->named_unit_offsets),
+		layout_offset = ipj_align_up(sizeof(struct layout_info), IPJ_ALIGNMENT),
+		nameset_size = ipj_align_up(
+			sizeof(struct ipj_strset)
+				+ named_unit_count * sizeof(*shallocator->nameset->cells),
+			IPJ_ALIGNMENT),
+		named_units_size = ipj_align_up(
+			named_unit_count * sizeof(*shallocator->named_unit_offsets),
+			IPJ_ALIGNMENT),
+		allocator_offset = nameset_size + named_units_size,
 		allocator_size = sizeof(struct ipj_allocator)
 			+ arena_size_bytes * sizeof(*shallocator->allocator->arena),
-		bufsize = nameset_size + named_units_size + allocator_size;
+		bufsize = layout_offset + allocator_offset + allocator_size;
 
 	bool is_new = false;
 	shallocator->shm = ipj_shm_open(name, bufsize, &is_new);
@@ -46,13 +52,13 @@ int ipj_shared_allocator_open(
 
 	void *const buf = ipj_shm_data(shallocator->shm);
 	struct layout_info *const layout_info = (struct layout_info *)buf;
-	void *const layout = (uint8_t *)buf + sizeof(*layout_info);
+	void *const layout = (uint8_t *)buf + layout_offset;
 
 	if (is_new) {
 		*layout_info = (struct layout_info) {
 			.nameset_offset = 0,
 			.named_units_offset = nameset_size,
-			.allocator_offset = nameset_size + named_units_size };
+			.allocator_offset = allocator_offset };
 	}
 
 	shallocator->nameset = (struct ipj_strset *)
@@ -96,7 +102,8 @@ void *ipj_shared_alloc(
 	*unit = (struct unit) {
 		.refcount = 1,
 		.index = ANON_INDEX,
-		.size = size };
+		.size = size,
+		.reserved = 0 };
 
 	return unit->payload;
 }
@@ -144,7 +151,8 @@ void *ipj_shared_provide(
 		*unit = (struct unit) {
 			.refcount = 0,
 			.index = index,
-			.size = *size };
+			.size = *size,
+			.reserved = 0 };
 
 		shallocator->named_unit_offsets[index]
 			= offset_calc(shallocator->allocator, unit);

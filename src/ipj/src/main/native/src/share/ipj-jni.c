@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdint.h>
+#include <string.h>
 #include <jni.h>
 
 #include "shared-allocator.h"
@@ -27,6 +28,37 @@ void JNI_OnUnload(JavaVM *vm, void *reserved) {
 }
 
 // </jni_management>
+
+
+// <Shared>
+
+JNIEXPORT jlong JNICALL Java_ipj_Shared_provide(
+	JNIEnv *jenv, jclass jcls, jstring name, jint size
+) {
+	assert(jenv);
+	assert(name);
+
+	const char *const name_utf = (*jenv)->GetStringUTFChars(jenv, name, NULL);
+
+	size_t local_size = (size_t)size;
+	bool is_new = false;
+	void *const ptr = ipj_shared_provide(&shalloc, name_utf, &local_size, &is_new);
+
+	(*jenv)->ReleaseStringUTFChars(jenv, name, name_utf);
+
+	if (ptr == NULL)
+		return 0;
+
+	return is_new ? -(jlong)(uintptr_t)ptr : (jlong)(uintptr_t)ptr;
+}
+
+JNIEXPORT jlong JNICALL Java_ipj_Shared_alloc(
+	JNIEnv *jenv, jclass jcls, jint size
+) { return (jlong)(uintptr_t)ipj_shared_alloc(&shalloc, (size_t)size); }
+
+JNIEXPORT void JNICALL Java_ipj_Shared_release(
+	JNIEnv *jenv, jclass jcls, jlong handle
+) { ipj_shared_release(&shalloc, (void *)(uintptr_t)handle); }
 
 
 // <SharedPointer>
@@ -69,8 +101,11 @@ JNIEXPORT void JNICALL Java_ipj_memory_SharedPointer_release(
 		JNIEnv *jenv, jclass jcls, \
 		jlong handle, jlong offsetBytes, JTYPE value \
 	) { \
-		if (handle != 0) /* FIXME: Throw an exception on NULL */ \
-			*(JTYPE *)(handle + offsetBytes) = value; \
+		if (handle != 0) { /* FIXME: Throw an exception on NULL */ \
+			const JTYPE stored = (value); \
+			memcpy((uint8_t *)(uintptr_t)handle + offsetBytes, \
+				&stored, sizeof(stored)); \
+		} \
 	}
 
 DEF_MEMORY_BLOCK_SET(8, jbyte)
@@ -86,8 +121,13 @@ DEF_MEMORY_BLOCK_SET(64, jlong)
 		JNIEnv *jenv, jclass jcls, \
 		jlong handle, jlong offsetBytes \
 	) { \
-		if (handle != 0) /* FIXME: Throw an exception on NULL */ \
-			return *(JTYPE *)(handle + offsetBytes); \
+		if (handle != 0) { /* FIXME: Throw an exception on NULL */ \
+			JTYPE loaded; \
+			memcpy(&loaded, \
+				(uint8_t *)(uintptr_t)handle + offsetBytes, \
+				sizeof(loaded)); \
+			return loaded; \
+		} \
 		return 0; \
 	}
 

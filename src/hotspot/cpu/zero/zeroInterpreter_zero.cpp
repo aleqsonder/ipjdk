@@ -26,6 +26,7 @@
 #include "asm/assembler.hpp"
 #include "interpreter/interpreter.hpp"
 #include "interpreter/interpreterRuntime.hpp"
+#include "interpreter/ipjSharedFields.hpp"
 #include "interpreter/zero/bytecodeInterpreter.hpp"
 #include "interpreter/zero/zeroInterpreter.hpp"
 #include "interpreter/zero/zeroInterpreterGenerator.hpp"
@@ -597,6 +598,29 @@ int ZeroInterpreter::getter_entry(Method* method, intptr_t UNUSED, TRAPS) {
     return normal_entry(method, 0, THREAD);
   }
 
+  IpJSharedFields::Status shared_status = IpJSharedFields::NOT_REDIRECTED;
+  jint shared_int = 0;
+  jlong shared_long = 0;
+  switch (entry->tos_state()) {
+    case btos:
+      shared_status = IpJSharedFields::load_byte(object, entry, &shared_int);
+      break;
+    case stos:
+      shared_status = IpJSharedFields::load_short(object, entry, &shared_int);
+      break;
+    case itos:
+      shared_status = IpJSharedFields::load_int(object, entry, &shared_int);
+      break;
+    case ltos:
+      shared_status = IpJSharedFields::load_long(object, entry, &shared_long);
+      break;
+    default:
+      break;
+  }
+  if (shared_status == IpJSharedFields::NULL_HANDLE) {
+    return normal_entry(method, 0, THREAD);
+  }
+
   // If needed, allocate additional slot on stack: we already have one
   // for receiver, and double/long need another one.
   switch (entry->tos_state()) {
@@ -608,6 +632,15 @@ int ZeroInterpreter::getter_entry(Method* method, intptr_t UNUSED, TRAPS) {
       break;
     default:
       ;
+  }
+
+  if (shared_status == IpJSharedFields::REDIRECTED) {
+    if (entry->tos_state() == ltos) {
+      SET_STACK_LONG(shared_long, 0);
+    } else {
+      SET_STACK_INT(shared_int, 0);
+    }
+    return 0;
   }
 
   // Read the field to stack(0)
@@ -706,36 +739,59 @@ int ZeroInterpreter::setter_entry(Method* method, intptr_t UNUSED, TRAPS) {
     return normal_entry(method, 0, THREAD);
   }
 
+  IpJSharedFields::Status shared_status = IpJSharedFields::NOT_REDIRECTED;
+  switch (entry->tos_state()) {
+    case btos:
+      shared_status = IpJSharedFields::store_byte(object, entry, STACK_INT(0));
+      break;
+    case stos:
+      shared_status = IpJSharedFields::store_short(object, entry, STACK_INT(0));
+      break;
+    case itos:
+      shared_status = IpJSharedFields::store_int(object, entry, STACK_INT(0));
+      break;
+    case ltos:
+      shared_status = IpJSharedFields::store_long(object, entry, STACK_LONG(0));
+      break;
+    default:
+      break;
+  }
+  if (shared_status == IpJSharedFields::NULL_HANDLE) {
+    return normal_entry(method, 0, THREAD);
+  }
+
   // Store the stack(0) to field
   int offset = entry->field_offset();
-  if (entry->is_volatile()) {
-    switch (entry->tos_state()) {
-      case btos: object->release_byte_field_put(offset,   STACK_INT(0));     break;
-      case ztos: object->release_byte_field_put(offset,   STACK_INT(0) & 1); break; // only store LSB
-      case ctos: object->release_char_field_put(offset,   STACK_INT(0));     break;
-      case stos: object->release_short_field_put(offset,  STACK_INT(0));     break;
-      case itos: object->release_int_field_put(offset,    STACK_INT(0));     break;
-      case ltos: object->release_long_field_put(offset,   STACK_LONG(0));    break;
-      case ftos: object->release_float_field_put(offset,  STACK_FLOAT(0));   break;
-      case dtos: object->release_double_field_put(offset, STACK_DOUBLE(0));  break;
-      case atos: object->release_obj_field_put(offset,    STACK_OBJECT(0));  break;
-      default:
-        ShouldNotReachHere();
-    }
-    OrderAccess::storeload();
-  } else {
-    switch (entry->tos_state()) {
-      case btos: object->byte_field_put(offset,   STACK_INT(0));     break;
-      case ztos: object->byte_field_put(offset,   STACK_INT(0) & 1); break; // only store LSB
-      case ctos: object->char_field_put(offset,   STACK_INT(0));     break;
-      case stos: object->short_field_put(offset,  STACK_INT(0));     break;
-      case itos: object->int_field_put(offset,    STACK_INT(0));     break;
-      case ltos: object->long_field_put(offset,   STACK_LONG(0));    break;
-      case ftos: object->float_field_put(offset,  STACK_FLOAT(0));   break;
-      case dtos: object->double_field_put(offset, STACK_DOUBLE(0));  break;
-      case atos: object->obj_field_put(offset,    STACK_OBJECT(0));  break;
-      default:
-        ShouldNotReachHere();
+  if (shared_status != IpJSharedFields::REDIRECTED) {
+    if (entry->is_volatile()) {
+      switch (entry->tos_state()) {
+        case btos: object->release_byte_field_put(offset,   STACK_INT(0));     break;
+        case ztos: object->release_byte_field_put(offset,   STACK_INT(0) & 1); break; // only store LSB
+        case ctos: object->release_char_field_put(offset,   STACK_INT(0));     break;
+        case stos: object->release_short_field_put(offset,  STACK_INT(0));     break;
+        case itos: object->release_int_field_put(offset,    STACK_INT(0));     break;
+        case ltos: object->release_long_field_put(offset,   STACK_LONG(0));    break;
+        case ftos: object->release_float_field_put(offset,  STACK_FLOAT(0));   break;
+        case dtos: object->release_double_field_put(offset, STACK_DOUBLE(0));  break;
+        case atos: object->release_obj_field_put(offset,    STACK_OBJECT(0));  break;
+        default:
+          ShouldNotReachHere();
+      }
+      OrderAccess::storeload();
+    } else {
+      switch (entry->tos_state()) {
+        case btos: object->byte_field_put(offset,   STACK_INT(0));     break;
+        case ztos: object->byte_field_put(offset,   STACK_INT(0) & 1); break; // only store LSB
+        case ctos: object->char_field_put(offset,   STACK_INT(0));     break;
+        case stos: object->short_field_put(offset,  STACK_INT(0));     break;
+        case itos: object->int_field_put(offset,    STACK_INT(0));     break;
+        case ltos: object->long_field_put(offset,   STACK_LONG(0));    break;
+        case ftos: object->float_field_put(offset,  STACK_FLOAT(0));   break;
+        case dtos: object->double_field_put(offset, STACK_DOUBLE(0));  break;
+        case atos: object->obj_field_put(offset,    STACK_OBJECT(0));  break;
+        default:
+          ShouldNotReachHere();
+      }
     }
   }
 

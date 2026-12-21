@@ -31,6 +31,7 @@
 #include "interpreter/bytecodeHistogram.hpp"
 #include "interpreter/interpreter.hpp"
 #include "interpreter/interpreterRuntime.hpp"
+#include "interpreter/ipjSharedFields.hpp"
 #include "interpreter/zero/bytecodeInterpreter.inline.hpp"
 #include "jvm_io.h"
 #include "logging/log.hpp"
@@ -1709,6 +1710,40 @@ run:
           //
           TosState tos_type = (TosState)(entry->tos_state());
           int field_offset = entry->field_offset();
+          if ((Bytecodes::Code)opcode != Bytecodes::_getstatic) {
+            IpJSharedFields::Status status = IpJSharedFields::NOT_REDIRECTED;
+            jint int_value = 0;
+            jlong long_value = 0;
+            switch (tos_type) {
+              case btos:
+                status = IpJSharedFields::load_byte(obj, entry, &int_value);
+                break;
+              case stos:
+                status = IpJSharedFields::load_short(obj, entry, &int_value);
+                break;
+              case itos:
+                status = IpJSharedFields::load_int(obj, entry, &int_value);
+                break;
+              case ltos:
+                status = IpJSharedFields::load_long(obj, entry, &long_value);
+                break;
+              default:
+                break;
+            }
+            if (status == IpJSharedFields::NULL_HANDLE) {
+              VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                            "Shared object has null native handle");
+            }
+            if (status == IpJSharedFields::REDIRECTED) {
+              if (tos_type == ltos) {
+                SET_STACK_LONG(long_value, 0);
+                MORE_STACK(1);
+              } else {
+                SET_STACK_INT(int_value, -1);
+              }
+              UPDATE_PC_AND_CONTINUE(3);
+            }
+          }
           if (entry->is_volatile()) {
             if (support_IRIW_for_not_multiple_copy_atomic_cpu) {
               OrderAccess::fence();
@@ -1848,6 +1883,32 @@ run:
           // Now store the result
           //
           int field_offset = entry->field_offset();
+          if ((Bytecodes::Code)opcode != Bytecodes::_putstatic) {
+            IpJSharedFields::Status status = IpJSharedFields::NOT_REDIRECTED;
+            switch (tos_type) {
+              case btos:
+                status = IpJSharedFields::store_byte(obj, entry, STACK_INT(-1));
+                break;
+              case stos:
+                status = IpJSharedFields::store_short(obj, entry, STACK_INT(-1));
+                break;
+              case itos:
+                status = IpJSharedFields::store_int(obj, entry, STACK_INT(-1));
+                break;
+              case ltos:
+                status = IpJSharedFields::store_long(obj, entry, STACK_LONG(-1));
+                break;
+              default:
+                break;
+            }
+            if (status == IpJSharedFields::NULL_HANDLE) {
+              VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                            "Shared object has null native handle");
+            }
+            if (status == IpJSharedFields::REDIRECTED) {
+              UPDATE_PC_AND_TOS_AND_CONTINUE(3, count);
+            }
+          }
           if (entry->is_volatile()) {
             switch (tos_type) {
               case ztos:
@@ -2575,6 +2636,19 @@ run:
 
         MAYBE_POST_FIELD_ACCESS(obj);
 
+        {
+          jint value = 0;
+          IpJSharedFields::Status status = IpJSharedFields::load_byte(obj, entry, &value);
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            SET_STACK_INT(value, -1);
+            UPDATE_PC_AND_CONTINUE(3);
+          }
+        }
+
         SET_STACK_INT(obj->byte_field(field_offset), -1);
         UPDATE_PC_AND_CONTINUE(3);
       }
@@ -2632,6 +2706,19 @@ run:
 
         MAYBE_POST_FIELD_ACCESS(obj);
 
+        {
+          jint value = 0;
+          IpJSharedFields::Status status = IpJSharedFields::load_int(obj, entry, &value);
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            SET_STACK_INT(value, -1);
+            UPDATE_PC_AND_CONTINUE(3);
+          }
+        }
+
         SET_STACK_INT(obj->int_field(field_offset), -1);
         UPDATE_PC_AND_CONTINUE(3);
       }
@@ -2645,6 +2732,20 @@ run:
         CHECK_NULL(obj);
 
         MAYBE_POST_FIELD_ACCESS(obj);
+
+        {
+          jlong value = 0;
+          IpJSharedFields::Status status = IpJSharedFields::load_long(obj, entry, &value);
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            SET_STACK_LONG(value, 0);
+            MORE_STACK(1);
+            UPDATE_PC_AND_CONTINUE(3);
+          }
+        }
 
         SET_STACK_LONG(obj->long_field(field_offset), 0);
         MORE_STACK(1);
@@ -2660,6 +2761,19 @@ run:
         CHECK_NULL(obj);
 
         MAYBE_POST_FIELD_ACCESS(obj);
+
+        {
+          jint value = 0;
+          IpJSharedFields::Status status = IpJSharedFields::load_short(obj, entry, &value);
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            SET_STACK_INT(value, -1);
+            UPDATE_PC_AND_CONTINUE(3);
+          }
+        }
 
         SET_STACK_INT(obj->short_field(field_offset), -1);
         UPDATE_PC_AND_CONTINUE(3);
@@ -2698,6 +2812,18 @@ run:
         CHECK_NULL(obj);
 
         MAYBE_POST_FIELD_MODIFICATION(obj);
+
+        {
+          IpJSharedFields::Status status =
+            IpJSharedFields::store_byte(obj, entry, STACK_INT(-1));
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            UPDATE_PC_AND_TOS_AND_CONTINUE(3, -2);
+          }
+        }
 
         int field_offset = entry->field_offset();
         obj->byte_field_put(field_offset, STACK_INT(-1));
@@ -2774,6 +2900,18 @@ run:
 
         MAYBE_POST_FIELD_MODIFICATION(obj);
 
+        {
+          IpJSharedFields::Status status =
+            IpJSharedFields::store_int(obj, entry, STACK_INT(-1));
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            UPDATE_PC_AND_TOS_AND_CONTINUE(3, -2);
+          }
+        }
+
         int field_offset = entry->field_offset();
         obj->int_field_put(field_offset, STACK_INT(-1));
 
@@ -2789,6 +2927,18 @@ run:
 
         MAYBE_POST_FIELD_MODIFICATION(obj);
 
+        {
+          IpJSharedFields::Status status =
+            IpJSharedFields::store_long(obj, entry, STACK_LONG(-1));
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            UPDATE_PC_AND_TOS_AND_CONTINUE(3, -3);
+          }
+        }
+
         int field_offset = entry->field_offset();
         obj->long_field_put(field_offset, STACK_LONG(-1));
 
@@ -2803,6 +2953,18 @@ run:
         CHECK_NULL(obj);
 
         MAYBE_POST_FIELD_MODIFICATION(obj);
+
+        {
+          IpJSharedFields::Status status =
+            IpJSharedFields::store_short(obj, entry, STACK_INT(-1));
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            UPDATE_PC_AND_TOS_AND_CONTINUE(3, -2);
+          }
+        }
 
         int field_offset = entry->field_offset();
         obj->short_field_put(field_offset, STACK_INT(-1));
@@ -2852,6 +3014,19 @@ run:
         VERIFY_OOP(obj);
 
         MAYBE_POST_FIELD_ACCESS(obj);
+
+        {
+          jint value = 0;
+          IpJSharedFields::Status status = IpJSharedFields::load_int(obj, entry, &value);
+          if (status == IpJSharedFields::NULL_HANDLE) {
+            VM_JAVA_ERROR(vmSymbols::java_lang_IllegalStateException(),
+                          "Shared object has null native handle");
+          }
+          if (status == IpJSharedFields::REDIRECTED) {
+            SET_STACK_INT(value, 0);
+            UPDATE_PC_AND_TOS_AND_CONTINUE(4, 1);
+          }
+        }
 
         SET_STACK_INT(obj->int_field(field_offset), 0);
         UPDATE_PC_AND_TOS_AND_CONTINUE(4, 1);

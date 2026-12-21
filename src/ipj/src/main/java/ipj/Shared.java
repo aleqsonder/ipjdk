@@ -6,11 +6,15 @@ import java.lang.reflect.Modifier;
 import java.util.Map;
 
 public class Shared implements AutoCloseable {
+	static {
+		System.loadLibrary("ipjshmem");
+	}
+
 	private static final Map<Class<?>, Integer> CLASS_SIZES = Map.of(
-		Byte.class, 1,
-		Short.class, 2,
-		Integer.class, 4,
-		Long.class, 8);
+		byte.class, 1,
+		short.class, 2,
+		int.class, 4,
+		long.class, 8);
 
 	private long handle;
 
@@ -33,12 +37,20 @@ public class Shared implements AutoCloseable {
 	private static <Heir extends Shared>
 	int sizeof(Class<Heir> heir)
 	throws InvalidClassException {
-		int size = 0;
+		int offset = 0;
 		for (final var field : heir.getDeclaredFields()) {
-			if (Modifier.isStatic(field.getModifiers()))
-				size += sizeof(field);
+			final var modifiers = field.getModifiers();
+			if (Modifier.isStatic(modifiers))
+				continue;
+			if (Modifier.isVolatile(modifiers))
+				throw new InvalidClassException(
+					"volatile field " + field.getName());
+
+			final var size = sizeof(field);
+			offset = (offset + size - 1) & -size;
+			offset += size;
 		}
-		return size;
+		return (offset + 7) & -8;
 	}
 
 	private static int sizeof(Field field)
